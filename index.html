@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Emoji Meledak</title>
+<style>
+*{box-sizing:border-box}
+html{color-scheme:dark}
+body{margin:0;min-height:100vh;background:#1d1446;color:#fff;font:16px "Trebuchet MS",system-ui,sans-serif;text-align:center;padding:calc(12px + env(safe-area-inset-top)) 8px calc(12px + env(safe-area-inset-bottom));-webkit-user-select:none;user-select:none}
+main{width:min(100%,440px);margin:auto}
+h1{margin:0 0 10px;font-size:26px}
+.hud{display:flex;gap:6px;margin-bottom:8px}
+.hud div{flex:1;background:#32246e;border-radius:12px;padding:6px;font-size:12px}
+.hud b{display:block;font-size:20px;color:#ffd84a}
+.bar{height:10px;background:#32246e;border-radius:5px;overflow:hidden;margin-bottom:8px}
+#fill{height:100%;width:0;background:#4df0b0;transition:width .3s}
+#board{display:grid;grid-template-columns:repeat(8,1fr);gap:3px;background:#32246e;padding:6px;border-radius:16px;touch-action:none}
+.t{aspect-ratio:1;border-radius:10px;background:#44348c;display:grid;place-items:center;font-size:min(8vw,32px);cursor:pointer}
+.sel{outline:3px solid #ffd84a}
+.bomb{background:#ff5d8f;box-shadow:0 0 10px #ffd84a;animation:pulse .7s infinite alternate}
+.pop{animation:pop .22s forwards}
+.fall{animation:fall .22s ease-out}
+.shake{animation:shake .3s}
+@keyframes pop{50%{transform:scale(1.3)}to{transform:scale(0);opacity:0}}
+@keyframes fall{from{transform:translateY(-60%);opacity:.3}}
+@keyframes pulse{to{transform:scale(.88)}}
+@keyframes shake{25%{transform:translateX(-7px)}75%{transform:translateX(7px)}}
+button{font:inherit;border:0;border-radius:20px;padding:9px 14px;margin:10px 3px;background:#ffd84a;color:#1d1446;font-weight:bold;cursor:pointer}
+#cheer{position:fixed;top:42%;left:0;right:0;font-size:40px;font-weight:bold;color:#ffd84a;text-shadow:0 3px 0 #ff3d7f,0 0 20px #000;pointer-events:none;opacity:0}
+#cheer.go{animation:cheer .9s}
+@keyframes cheer{0%{transform:scale(.3);opacity:0}30%{transform:scale(1.2);opacity:1}80%{opacity:1}to{transform:translateY(-50px);opacity:0}}
+#over{position:fixed;inset:0;background:#1d1446ee;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:20px}
+#over[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>💥 Emoji Meledak</h1>
+<div class="hud"><div>Level<b id="lv"></b></div><div>Skor / Target<b><span id="sc"></span>/<span id="tg"></span></b></div><div>Langkah<b id="mv"></b></div><div>Rekor<b id="best"></b></div></div>
+<div class="bar"><div id="fill"></div></div>
+<div id="board"></div>
+<button id="ham">🔨 Palu (3)</button><button id="hint">💡 Petunjuk</button><br><button id="mus">🎵 Musik: on</button><button id="fx">🔊 Efek: on</button>
+</main>
+<div id="cheer"></div>
+<div id="over"><h1 id="title">💥 Emoji Meledak</h1><p id="info">Geser emoji biar 3 atau lebih sejajar.<br>Jejer 4+ buat bikin emoji bom!</p><button id="go">Main</button></div>
+<script>
+const N=8,E=['🍓','🍋','🐸','🫐','🍇','🦊'],$=i=>document.getElementById(i),wait=ms=>new Promise(r=>setTimeout(r,ms));
+let g=[],els=[],sel=null,busy=false,score=0,moves=25,level=1,target=1500,next=1;
+let best=0;try{best=+localStorage.getItem('em-best')||0}catch(e){}
+let ac,music=true,fx=true,step=0,samples={},ham=false,hams=3;
+const song=new Audio('bgm/bgm.mp3');song.loop=true;song.volume=.45;let noSong=false;song.onerror=()=>noSong=true;
+const playSong=()=>{if(music&&!noSong&&!document.hidden)song.play().catch(()=>{});else song.pause()};
+document.addEventListener('visibilitychange',()=>{if(ac)playSong()});
+function tone(f,d,type='sine',delay=0,vol=.12){
+ if(!ac)return;const o=ac.createOscillator(),v=ac.createGain(),s=ac.currentTime+delay;
+ o.type=type;o.frequency.value=f;v.gain.setValueAtTime(vol,s);v.gain.exponentialRampToValueAtTime(.001,s+d);
+ o.connect(v);v.connect(ac.destination);o.start(s);o.stop(s+d);
+}
+const sfx=(...a)=>fx&&tone(...a);
+function initAudio(){
+ if(ac){ac.resume();return}
+ ac=new(window.AudioContext||window.webkitAudioContext)();
+ ['good','amazing','excellent'].forEach(n=>fetch(`sounds/${n}.mp3`).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>ac.decodeAudioData(b)).then(b=>samples[n]=b).catch(()=>{}));
+ const mel=[523,659,784,659,880,784,659,587,523,587,659,784,698,659,587,494],bass=[131,110,87,98];
+ setInterval(()=>{
+  if(!noSong||!music||document.hidden||ac.state!=='running')return;
+  tone(mel[step%16],.18,'triangle',0,.05);
+  if(step%4===0)tone(bass[(step/4|0)%4],.6,'sine',0,.12);
+  step++;
+ },230);
+}
+function cheer(n){
+ const key=['good','amazing','excellent'][n],el=$('cheer');
+ el.textContent=['Good! 👍','Amazing! 🤩','EXCELLENT! 🔥'][n];
+ el.classList.remove('go');void el.offsetWidth;el.classList.add('go');
+ if(!fx||!ac)return;
+ if(samples[key]){const s=ac.createBufferSource();s.buffer=samples[key];s.connect(ac.destination);s.start()}
+ else for(let i=0;i<3+n;i++)tone(660*Math.pow(1.25,i),.2,'square',i*.08,.07);
+}
+const rnd=()=>({t:Math.random()*E.length|0,b:false});
+function runs(){
+ const out=[];
+ for(const h of[1,0])for(let a=0;a<N;a++){
+  let run=[];
+  for(let b=0;b<=N;b++){
+   const i=b<N?(h?a*N+b:b*N+a):-1;
+   if(i>=0&&run.length&&g[i].t===g[run[0]].t)run.push(i);
+   else{if(run.length>2)out.push(run);run=i>=0?[i]:[]}
+  }
+ }
+ return out;
+}
+const swap=(a,b)=>[g[a],g[b]]=[g[b],g[a]];
+function hasMove(){
+ for(let i=0;i<N*N;i++)for(const j of[i%N<N-1?i+1:-1,i+N<N*N?i+N:-1]){
+  if(j<0)continue;swap(i,j);const ok=runs().length;swap(i,j);if(ok)return true}
+ return false;
+}
+function fill(){do{g=Array.from({length:N*N},rnd)}while(runs().length||!hasMove())}
+function draw(fallen){
+ els.forEach((el,i)=>{el.textContent=g[i]?E[g[i].t]:'';el.className='t'+(g[i]&&g[i].b?' bomb':'')+(sel===i?' sel':'')+(fallen&&fallen.has(i)?' fall':'')});
+}
+function hud(){
+ $('lv').textContent=level;$('sc').textContent=score;$('tg').textContent=target;$('mv').textContent=moves;$('best').textContent=best;
+ $('fill').style.width=Math.min(100,score/target*100)+'%';
+}
+async function drop(kill){
+ const fallen=new Set();
+ for(let x=0;x<N;x++){
+  let w=N-1;
+  for(let y=N-1;y>=0;y--){const i=y*N+x;if(!kill.has(i)){const d=w*N+x;g[d]=g[i];if(w!==y)fallen.add(d);w--}}
+  for(;w>=0;w--){g[w*N+x]=rnd();fallen.add(w*N+x)}
+ }
+ draw(fallen);await wait(240);
+}
+function setHam(v){ham=v&&hams>0;$('ham').textContent=(ham?'👉 Pilih emoji':'🔨 Palu')+' ('+hams+')'}
+async function smash(i){
+ busy=true;sel=null;hams--;setHam(false);draw();els[i].classList.add('pop');sfx(90,.3,'sawtooth',0,.2);await wait(240);
+ await drop(new Set([i]));await resolve([]);finish();
+}
+function finish(){
+ if(score>best){best=score;try{localStorage.setItem('em-best',best)}catch(e){}}
+ hud();
+ if(score>=target)end(true);else if(moves<1)end(false);
+ else if(!hasMove()){fill();draw()}
+ busy=false;
+}
+function hint(){
+ if(busy)return;
+ for(let i=0;i<N*N;i++)for(const j of[i%N<N-1?i+1:-1,i+N<N*N?i+N:-1]){
+  if(j<0)continue;swap(i,j);const ok=runs().length;swap(i,j);
+  if(ok){[i,j].forEach(k=>{els[k].classList.add('sel');setTimeout(()=>els[k].classList.remove('sel'),900)});return}
+ }
+}
+async function resolve(moved){
+ let chain=0,found;
+ while((found=runs()).length){
+  chain++;
+  const kill=new Set(found.flat()),make=new Set();
+  let longest=0;
+  for(const r of found){longest=Math.max(longest,r.length);
+   if(r.length>3){const k=r.find(i=>moved.includes(i)&&!g[i].b)??r.find(i=>!g[i].b);if(k!==undefined)make.add(k)}}
+  make.forEach(k=>kill.delete(k));
+  let boom=false;
+  for(const i of kill)if(g[i].b){boom=true;const x=i%N,y=i/N|0;
+   for(let a=-1;a<2;a++)for(let b=-1;b<2;b++){const X=x+a,Y=y+b,j=Y*N+X;if(X>=0&&Y>=0&&X<N&&Y<N&&!make.has(j))kill.add(j)}}
+  make.forEach(k=>g[k].b=true);
+  kill.forEach(i=>els[i].classList.add('pop'));
+  sfx(300+chain*120,.15,'square');
+  if(boom){sfx(80,.4,'sawtooth',0,.25);$('board').classList.add('shake');navigator.vibrate&&navigator.vibrate(80)}
+  if(chain>3)cheer(2);else if(chain===3||longest>4)cheer(1);else if(chain===2||longest>3)cheer(0);
+  score+=kill.size*20*chain;hud();
+  await wait(240);
+  $('board').classList.remove('shake');
+  await drop(kill);
+  moved=[];
+ }
+}
+async function move(a,b){
+ if(busy||moves<1)return;busy=true;sel=null;
+ swap(a,b);draw();sfx(440,.08);await wait(120);
+ if(!runs().length){swap(a,b);draw();els[a].classList.add('shake');sfx(150,.2,'sawtooth');busy=false;return}
+ moves--;hud();await resolve([a,b]);
+ finish();
+}
+function end(win){
+ next=win?level+1:1;
+ $('title').textContent=win?'🎉 Level beres!':'😵 Langkah habis';
+ $('info').textContent=`Skor lu: ${score}`;
+ $('go').textContent=win?'Lanjut':'Ulang';
+ $('over').hidden=false;
+ (win?[523,659,784,1047]:[392,330,262]).forEach((f,i)=>sfx(f,.3,'triangle',i*.14,.18));
+}
+$('go').onclick=()=>{
+ initAudio();playSong();hams=3;setHam(false);level=next;score=0;moves=25;target=1500+(level-1)*600;sel=null;
+ fill();draw();hud();$('over').hidden=true;
+};
+let start=null;
+for(let i=0;i<N*N;i++){
+ const el=document.createElement('div');el.className='t';els.push(el);$('board').appendChild(el);
+ el.onpointerdown=e=>{el.releasePointerCapture(e.pointerId);start={i,x:e.clientX,y:e.clientY}};
+}
+addEventListener('pointermove',e=>{
+ if(!start||busy)return;
+ const dx=e.clientX-start.x,dy=e.clientY-start.y;if(Math.max(Math.abs(dx),Math.abs(dy))<18)return;
+ const i=start.i,h=Math.abs(dx)>Math.abs(dy),j=i+(h?Math.sign(dx):Math.sign(dy)*N);
+ start=null;if(j>=0&&j<N*N&&(!h||(j/N|0)===(i/N|0)))move(i,j);
+});
+addEventListener('pointerup',()=>{
+ if(!start||busy){start=null;return}
+ const i=start.i;start=null;
+ if(ham){smash(i);return}
+ if(sel!==null&&(Math.abs(sel-i)===N||(Math.abs(sel-i)===1&&(sel/N|0)===(i/N|0))))move(sel,i);
+ else{sel=sel===i?null:i;draw()}
+});
+addEventListener('pointercancel',()=>start=null);
+$('mus').onclick=e=>{music=!music;e.target.textContent='🎵 Musik: '+(music?'on':'off');if(ac)playSong()};
+$('fx').onclick=e=>{fx=!fx;e.target.textContent='🔊 Efek: '+(fx?'on':'off')};
+$('ham').onclick=()=>{if(!busy)setHam(!ham)};
+$('hint').onclick=hint;
+fill();draw();hud();
+</script>
+</body>
+</html>
